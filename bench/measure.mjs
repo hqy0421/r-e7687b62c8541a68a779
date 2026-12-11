@@ -26,7 +26,7 @@ export function availableSpans(directory, store) {
 }
 
 export function progressFor(entries, store) {
-  const counts = { cold: 0, reading: 0, ready: 0, error: 0 };
+  const counts = { cold: 0, reading: 0, ready: 0, error: 0, aborted: 0 };
   for (const entry of entries) {
     counts[store.state(entry.id).state] += 1;
   }

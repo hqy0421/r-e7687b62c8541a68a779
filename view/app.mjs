@@ -50,13 +50,26 @@ function requestPaint() {
   frame ??= requestAnimationFrame(paint);
 }
 
-function handlePacket(which) {
+async function handleWindowPacket() {
+  let snapshot;
+  try {
+    snapshot = await desk.handoffWindow();
+  } catch (error) {
+    desk.show(error.message);
+    return;
+  }
+  if (!snapshot) return;
+  const packet = makeHandoff(snapshot.directory, snapshot.entries, snapshot.ready, 'window');
+  downloadHandoff(packet, snapshot.directory);
+  desk.show('交接件含 ' + packet.count.included + ' 页，缺 ' + packet.count.missing + ' 页');
+}
+
+function handleSelectionPacket() {
   if (!desk.volume) return;
   const { directory } = desk.volume;
-  const isWindow = which === 'window';
-  const requested = isWindow ? desk.window.entries() : desk.inspection.entries(directory);
-  const ready = isWindow ? desk.windowReady() : desk.inspection.ready(directory, desk.store);
-  const packet = makeHandoff(directory, requested, ready, which);
+  const requested = desk.inspection.entries(directory);
+  const ready = desk.inspection.ready(directory, desk.store);
+  const packet = makeHandoff(directory, requested, ready, 'inspection');
   if (!packet.count.included) {
     desk.show('当前还没有可交接的页');
     return;
@@ -141,8 +154,8 @@ bind.back.addEventListener('click', () => desk.step(-1));
 bind.forward.addEventListener('click', () => desk.step(1));
 bind.resume.addEventListener('click', () => desk.resume());
 bind['read-selection'].addEventListener('click', () => desk.fetchInspection());
-bind['handoff-window'].addEventListener('click', () => handlePacket('window'));
-bind['handoff-selection'].addEventListener('click', () => handlePacket('inspection'));
+bind['handoff-window'].addEventListener('click', () => void handleWindowPacket());
+bind['handoff-selection'].addEventListener('click', () => handleSelectionPacket());
 bind['trace-filter'].addEventListener('change', () => {
   desk.filter = bind['trace-filter'].value;
   requestPaint();

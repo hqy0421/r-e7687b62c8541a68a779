@@ -20,6 +20,7 @@ export class Desk {
     this.queryHits = [];
     this.notice = '正在连接卷库…';
     this.opening = false;
+    this.exporting = false;
     this.lifecycle = 0;
     this.generation = 0;
     this.length = 3;
@@ -108,10 +109,14 @@ export class Desk {
 
   openWindow() {
     this.lifecycle += 1;
+    const entries = this.window.entries();
     saveReadingPosition(this.volume.directory, this.window.first);
     this.notice = '阅读窗 ' + this.window.describe().title;
-    for (const entry of this.window.entries()) {
-      this.store.open(entry, '阅读窗');
+    // Reads kept alive only for an abandoned window would otherwise delay the
+    // new window and keep draining the connection; drop them before starting.
+    this.store.abortPreview(new Set(entries.map((entry) => entry.id)));
+    for (const entry of entries) {
+      this.store.open(entry, '阅读窗', { use: 'window' });
     }
     this.repaint();
   }
@@ -156,7 +161,7 @@ export class Desk {
   async retry(id) {
     if (!this.store) return;
     const entry = this.volume.directory.get(id);
-    if (entry) await this.store.open(entry, '重读', { retry: true });
+    if (entry) await this.store.open(entry, '重读', { retry: true, use: 'manual', pin: 'manual' });
   }
 
   toggleInspection(id) {
@@ -175,7 +180,7 @@ export class Desk {
     }
     this.show('正在打开所选对照页');
     const store = this.store;
-    const results = await Promise.all(entries.map((entry) => store.open(entry, '对照', { retry: true })));
+    const results = await Promise.all(entries.map((entry) => store.open(entry, '对照', { retry: true, use: 'comparison' })));
     if (store === this.store) {
       const loaded = results.filter(Boolean).length;
       this.show('对照已读到 ' + loaded + ' / ' + entries.length + ' 页');
@@ -191,5 +196,33 @@ export class Desk {
 
   windowReady() {
     return this.window?.entries().map((entry) => this.store.ready(entry.id)).filter(Boolean) ?? [];
+  }
+
+  /**
+   * Capture the window on screen at the moment of the export click, then wait
+   * for reads already in flight so later deliveries still join the packet.
+   * Pages the new window starts after this point are not part of the snapshot.
+   */
+  async handoffWindow() {
+    if (!this.window) return null;
+    if (this.exporting) {
+      this.show('上一份阅读窗交接件仍在整理中');
+      return null;
+    }
+    const entries = this.window.entries();
+    const ready = entries.map((entry) => this.store.ready(entry.id)).filter(Boolean);
+    if (!ready.length) {
+      this.show('当前还没有可交接的页');
+      return null;
+    }
+    this.exporting = true;
+    try {
+      await this.store.settle(entries);
+      const settled = entries.map((entry) => this.store.ready(entry.id)).filter(Boolean);
+      return { directory: this.volume.directory, entries, ready: settled };
+    } finally {
+      this.exporting = false;
+      this.repaint();
+    }
   }
 }

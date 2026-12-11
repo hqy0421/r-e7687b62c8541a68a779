@@ -94,3 +94,60 @@ test('real Chromium observes a short response and the user recovers through the 
     assert.match(await page.locator('#available').textContent(), /N01–N03/);
   });
 });
+
+test('slow line: a quick jump aborts the abandoned window’s preview-only reads', async () => {
+  const context = await browser.newContext({ acceptDownloads: true });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await page.goto(site + '/');
+    await page.locator('#line').selectOption('slow');
+    await page.locator('#window-length').selectOption('8');
+    await page.locator('.sheet[data-state="ready"]').first().waitFor();
+    await page.locator('#ordinal').fill('17');
+    await page.locator('#jump').click();
+    await page.locator('.sheet[data-sheet="S-01"][data-state="ready"]').waitFor();
+
+    const aborted = await page.locator('#trace-rows tr[data-state="aborted"]').count();
+    assert.ok(aborted >= 1, 'abandoned preview reads are aborted');
+    const abandonedReading = await page.locator('#trace-rows tr[data-state="reading"]')
+      .evaluateAll((rows) => rows.filter((row) => row.title === '' && row.dataset.source === '卷 HTTP'
+        && row.firstElementChild.textContent.startsWith('N-')).length);
+    assert.equal(abandonedReading, 0, 'no abandoned window read keeps running');
+    assert.equal(await page.locator('.sheet[data-sheet="S-01"][data-state="ready"]').count(), 1);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test('slow line: an export pressed before a jump delivers that window only', async () => {
+  const context = await browser.newContext({ acceptDownloads: true });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  try {
+    await page.goto(site + '/');
+    await page.locator('#line').selectOption('slow');
+    await page.locator('#window-length').selectOption('8');
+    await page.locator('.sheet[data-state="ready"]').first().waitFor();
+
+    const download = page.waitForEvent('download');
+    await page.locator('#handoff-window').click();
+    await page.locator('#ordinal').fill('17');
+    await page.locator('#jump').click();
+    await page.locator('.sheet[data-sheet="S-01"][data-state="ready"]').waitFor();
+
+    const file = await download;
+    const packet = JSON.parse(await readFile(await file.path(), 'utf8'));
+    assert.equal(packet.count.requested, 8);
+    assert.equal(packet.count.included + packet.count.missing, 8);
+    assert.ok(packet.sheets.every((sheet) => sheet.id.startsWith('N-') && sheet.position <= 8));
+    assert.ok(packet.missing.every((sheet) => sheet.id.startsWith('N-') && sheet.position <= 8));
+    assert.deepEqual(packet.sheets.map((sheet) => sheet.position), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+});

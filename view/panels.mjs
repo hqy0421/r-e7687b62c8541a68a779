@@ -31,7 +31,7 @@ export function syncReadControls(bind, desk, position) {
   bind.back.disabled = !position?.canBack;
   bind.forward.disabled = !position?.canForward;
   bind.resume.disabled = !position;
-  bind['handoff-window'].disabled = !desk.windowReady().length;
+  bind['handoff-window'].disabled = desk.exporting || !desk.windowReady().length;
   bind['window-length'].value = String(desk.length);
   bind.mode.value = desk.mode;
   setText(bind.notice, desk.notice);
